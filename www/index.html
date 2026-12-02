@@ -141,25 +141,32 @@ const em=(first.j.error&&first.j.error.message||"");
 if(first.r.status!=429)return first;
 return{r:first.r,j:{error:{message:(/limit: 0/i.test(em)?"Bu model sizning bepul rejimingizda mavjud emas.":"Bepul limit tugadi. Birozdan yoki ertaga qayta urining.")+" ["+em.slice(0,140)+"]"}}}}
 /* Lug'at */
-function vocHtml(l){if(!l.vocab||!l.vocab.length)return"";return`<details style="margin-top:8px"><summary style="font-weight:600;color:var(--ac);min-height:36px">Lug‘at (${l.vocab.length} so‘z)</summary>${l.vocab.map(v=>`<div style="padding:8px 0;border-top:1px solid var(--bd)"><div class="row"><span><b>${esc(v.de)}</b> <button class="sb" onclick="say('${enc(v.de)}')">🔊</button></span><small>${esc(v.uz)}</small></div>${v.ex?`<small>${esc(v.ex)}</small>`:""}</div>`).join("")}</details>`}
+function vocHtml(l){if(!l.vocab||!l.vocab.length)return"";return`<details style="margin-top:8px"><summary style="font-weight:600;color:var(--ac);min-height:36px">Lug‘at (${l.vocab.length} so‘z)</summary>${l.vocab.map(v=>`<div style="padding:8px 0;border-top:1px solid var(--bd)"><div class="row"><span><b>${esc(v.de)}</b> <button class="sb" onclick="say('${enc(v.de)}')">🔊</button></span><small>${esc(v.uz)}</small></div>${v.ex?`<small>${esc(v.ex)}</small>`:""}${v.exuz?`<br><small style="font-style:italic">${esc(v.exuz)}</small>`:""}</div>`).join("")}</details>`}
 let vbusy=false;
-window.vocL=async id=>{const l=lessons.find(x=>x.id==id);if(!l||vbusy)return;const key=L.getItem("gkey");if(!key)return err("Avval Sozlamalar bo‘limida Gemini kalitini kiriting");vbusy=true;err("Lug‘at tuzilmoqda…");
-try{const q=`Quyidagi nemis tili dars matnidan 10–25 ta eng muhim nemischa so‘z yoki iborani ajrat. Faqat matnda uchraydigan yoki mavzuga bevosita tegishli so‘zlarni ol, to‘qima. Ot bo‘lsa artikli bilan yoz (masalan: der Tisch). FAQAT JSON massiv qaytar: [{"de":"nemischa","uz":"o‘zbekcha tarjimasi","ex":"qisqa nemischa misol gap"}]\n\nDars: ${l.title}\n${l.text.slice(0,40000)}`;
-const {r,j}=await gcall(key,{contents:[{role:"user",parts:[{text:q}]}],generationConfig:{responseMimeType:"application/json"}});if(!r.ok)throw Error(r.status==429?"Limit tugadi: "+(j.error?.message||""):(j.error?.message||r.status));
-const raw=j.candidates?.[0]?.content?.parts?.map(x=>x.text).join("")||"";let a;try{a=JSON.parse(raw.replace(/```json|```/g,"").trim())}catch(e){throw Error("Javobni o‘qib bo‘lmadi")}
-a=(Array.isArray(a)?a:[]).filter(v=>v&&v.de&&v.uz).slice(0,40);if(!a.length)throw Error("Lug‘at topilmadi");
-l.vocab=a;put("lessons",lessons);$("#err").style.display="none";drawLessons()}
-catch(e){err(e.message=="Failed to fetch"?"Internet yo‘q yoki so‘rov bloklandi":e.message)}
+window.vocL=async id=>{const l=lessons.find(x=>x.id==id);if(!l||vbusy)return;const key=L.getItem("gkey");if(!key)return err("Avval Sozlamalar bo‘limida Gemini kalitini kiriting");vbusy=true;
+const text=l.text.slice(0,40000),parts=[];for(let i=0;i<text.length;){let e=Math.min(i+6000,text.length);if(e<text.length){const k=text.lastIndexOf("\n",e);if(k>i+3000)e=k}parts.push(text.slice(i,e));i=e}
+const all=new Map();let failed=0,lastErr="";
+for(let n=0;n<parts.length;n++){err("Lug‘at tuzilmoqda… "+(n+1)+"/"+parts.length);
+try{const q=`Quyida nemis tili dars matnining bir bo‘lagi. Undagi BARCHA turli nemischa so‘zlarni ajrat (ot, fe’l, sifat, ravish, old ko‘makchi, olmosh, bog‘lovchi, son va h.k.), har birini bir martadan. Ot bo‘lsa artikli bilan yoz (der Tisch); fe’l bo‘lsa to‘liq shaklida (infinitiv). Faqat matnda uchraydigan so‘zlarni ol, to‘qima. Sanoq sonlarni ham qo‘sh (eins, zwei, drei, …). Matnda raqam bilan yozilgan bo‘lsa (1, 2, 20), uning nemischa so‘z shaklini yoz (eins, zwei, zwanzig). Shaxs ismlari va boshqa tildagi so‘zlarni qo‘shma. Har so‘z uchun maydonlar: "de" (nemischa), "uz" (o‘zbekcha tarjima), "ex" (matndagi yoki 5–8 so‘zli qisqa nemischa misol gap), "exuz" (shu gapning o‘zbekcha tarjimasi). FAQAT JSON massiv qaytar: [{"de":"","uz":"","ex":"","exuz":""}]\n\nDars: ${l.title}\n${parts[n]}`;
+const {r,j}=await gcall(key,{contents:[{role:"user",parts:[{text:q}]}],generationConfig:{responseMimeType:"application/json",maxOutputTokens:12000}});
+if(!r.ok)throw Error(j.error&&j.error.message||r.status);
+let raw=(j.candidates?.[0]?.content?.parts?.map(x=>x.text).join("")||"").replace(/```json|```/g,"").trim();let a;
+try{a=JSON.parse(raw)}catch(e){const k=raw.lastIndexOf("}");try{a=JSON.parse(raw.slice(0,k+1)+"]")}catch(e2){throw Error("Javobni o‘qib bo‘lmadi")}}
+(Array.isArray(a)?a:[]).forEach(v=>{if(v&&v.de&&v.uz){const k=String(v.de).trim().toLowerCase();if(!all.has(k))all.set(k,{de:String(v.de).trim(),uz:String(v.uz).trim(),ex:v.ex?String(v.ex).trim():"",exuz:v.exuz?String(v.exuz).trim():""})}});
+}catch(e){failed++;lastErr=e.message=="Failed to fetch"?"Internet yo‘q yoki so‘rov bloklandi":e.message}
+if(n<parts.length-1)await new Promise(r=>setTimeout(r,1500))}
+if(all.size){l.vocab=[...all.values()];put("lessons",lessons);drawLessons();err(l.vocab.length+" ta so‘z tuzildi"+(failed?" ("+failed+" ta bo‘lak tuzilmadi: "+lastErr+")":""));$("#err").style.background="var(--ok)";setTimeout(()=>{$("#err").style.display="none";$("#err").style.background=""},6000)}
+else err(lastErr||"Lug‘at topilmadi");
 vbusy=false};
 /* Lug'at yodlash */
 const deVoices=()=>window.speechSynthesis?speechSynthesis.getVoices().filter(v=>v.lang.toLowerCase().startsWith("de")):[];
 let vc={list:[],i:0,auto:false,t:null},vt=null;
-function vcAll(){const a=[];lessons.forEach(l=>(l.vocab||[]).forEach(v=>a.push({de:v.de,uz:v.uz})));return a.concat(myvoc)}
-function vcList(){const s=$("#vsrc").value;if(s=="my")return myvoc.slice();if(s[0]=="l")return((lessons.find(l=>l.id==s.slice(1))||{}).vocab||[]).map(v=>({de:v.de,uz:v.uz}));return vcAll()}
+function vcAll(){const a=[];lessons.forEach(l=>(l.vocab||[]).forEach(v=>a.push({de:v.de,uz:v.uz,ex:v.ex,exuz:v.exuz})));return a.concat(myvoc)}
+function vcList(){const s=$("#vsrc").value;if(s=="my")return myvoc.slice();if(s[0]=="l")return((lessons.find(l=>l.id==s.slice(1))||{}).vocab||[]).map(v=>({de:v.de,uz:v.uz,ex:v.ex,exuz:v.exuz}));return vcAll()}
 function vcVoices(){const vs=deVoices();$("#vvoice").innerHTML=vs.length?vs.map((v,i)=>`<option value="${i}">Ovoz ${i+1} ${/female|frau|anna|marlene|vicki|petra|hedda|katja/i.test(v.name)?"(ayol)":/male|hans|markus|stefan|conrad|jonas/i.test(v.name)?"(erkak)":""}</option>`).join(""):'<option value="x">Standart ovoz</option>'}
 function vcInit(){const cur=$("#vsrc").value;let h=`<option value="all">Hamma so‘zlar (${vcAll().length})</option>`;lessons.filter(l=>l.vocab&&l.vocab.length).forEach(l=>h+=`<option value="l${l.id}">${esc(l.title)} (${l.vocab.length})</option>`);h+=`<option value="my">Mening ro‘yxatim (${myvoc.length})</option>`;$("#vsrc").innerHTML=h;if([...$("#vsrc").options].some(o=>o.value==cur))$("#vsrc").value=cur;vcVoices();vcLoad()}
 function vcLoad(){vcStop();vc.list=vcList();vc.i=0;vcShow(false)}
-function vcShow(rev){const l=vc.list;if(!l.length){$("#vw").textContent="So‘z yo‘q";$("#vtr").textContent="Darslar bo‘limida “Lug‘at” tugmasini bosing yoki o‘z ro‘yxatingizni qo‘shing.";$("#vn").textContent="";return}const v=l[vc.i];$("#vw").textContent=v.de;$("#vtr").textContent=rev?v.uz:"• • •";$("#vn").textContent=(vc.i+1)+" / "+l.length}
+function vcShow(rev){const l=vc.list;if(!l.length){$("#vw").textContent="So‘z yo‘q";$("#vtr").textContent="Darslar bo‘limida “Lug‘at” tugmasini bosing yoki o‘z ro‘yxatingizni qo‘shing.";$("#vn").textContent="";return}const v=l[vc.i];$("#vw").textContent=v.de;$("#vtr").innerHTML=rev?esc(v.uz)+(v.ex?`<div style="font-size:15px;color:var(--mu);margin-top:6px">${esc(v.ex)}${v.exuz?"<br>"+esc(v.exuz):""}</div>`:""):"• • •";$("#vn").textContent=(vc.i+1)+" / "+l.length}
 function vSay(t,cb){let done=false;const fin=()=>{if(!done){done=true;cb&&cb()}};if(NT()){nativeSay(t,"de-DE",+$("#vrate").value,0).then(fin);setTimeout(fin,8000+t.length*300);return}if(!window.speechSynthesis){err("Bu dasturda ovoz dvigateli yo‘q (telefon WebView’i qo‘llamaydi). Ovoz uchun dasturga TTS plagini qo‘shish kerak.");return fin()}speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="de-DE";u.rate=+$("#vrate").value;const v=deVoices()[+$("#vvoice").value];if(v)u.voice=v;u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);setTimeout(fin,3000+t.length*220)}
 function vcStop(){const w=vc.auto;vc.auto=false;clearTimeout(vc.t);if(w)ttsStop();const b=$("#vauto");if(b)b.textContent="Avtomatik o‘qish"}
 function vcStep(){if(!vc.auto)return;vcShow(false);vSay(vc.list[vc.i].de,()=>{if(!vc.auto)return;vc.t=setTimeout(()=>{if(!vc.auto)return;vcShow(true);vc.t=setTimeout(()=>{if(!vc.auto)return;vc.i=(vc.i+1)%vc.list.length;vcStep()},1500)},(+$("#vpause").value)*1000)})}
