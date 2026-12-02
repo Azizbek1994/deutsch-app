@@ -122,13 +122,25 @@ window.expL=id=>{const l=lessons.find(x=>x.id==id);if(!l)return;focus=l;explain=
 window.togL=id=>{const l=lessons.find(x=>x.id==id);if(l){if(focus&&focus.id==id)focus=null;l.done=!l.done;put("lessons",lessons);drawLessons()}};
 $("#la").onclick=()=>{const t=$("#lt").value.trim(),x=$("#lx").value.trim();if(!t||!x)return err("Mavzu va matnni to‘ldiring");lessons.push({id:Date.now(),title:t,text:x});put("lessons",lessons);$("#lt").value=$("#lx").value="";drawLessons()};
 window.delL=id=>{if(!confirm("Dars o‘chiriladimi?"))return;lessons=lessons.filter(l=>l.id!=id);put("lessons",lessons);drawLessons()};
+/* Gemini chaqiruvi: qayta urinish + zaxira model */
+let altCache=null;
+async function altModel(key,tried){try{if(!altCache){const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key="+encodeURIComponent(key));const j=await r.json();altCache=(j.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes("generateContent")&&/flash/i.test(x.name)&&!/image|tts|live|audio|embed|thinking|exp|robotics|computer/i.test(x.name)).map(x=>x.name.replace("models/","")).sort().reverse()}return altCache.find(n=>!tried.includes(n))||null}catch(e){return null}}
+async function gcall(key,body){const wait=ms=>new Promise(r=>setTimeout(r,ms));const post=m=>fetch("https://generativelanguage.googleapis.com/v1beta/models/"+m+":generateContent?key="+encodeURIComponent(key),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+let m=GM,tried=[GM],r,j;
+for(let n=0;n<4;n++){r=await post(m);j=await r.json().catch(()=>({}));
+if(r.ok){$("#err").style.display="none";return{r,j}}
+const msg=(j.error&&j.error.message||"").toLowerCase();const busy=[500,503,504].includes(r.status)||msg.includes("demand")||msg.includes("overloaded");
+if(!busy&&r.status!=429&&r.status!=404)return{r,j};
+if(n==3)break;err("Model band, qayta urinilmoqda… ("+(n+1)+"/3)");
+if(n==0)await wait(2000);else{const f=await altModel(key,tried);if(f){m=f;tried.push(f)}else await wait(3000)}}
+if(r.status!=429)j={error:{message:"Model hozir band (Google serveri). Birozdan keyin qayta urining."}};
+return{r,j}}
 /* Lug'at */
 function vocHtml(l){if(!l.vocab||!l.vocab.length)return"";return`<details style="margin-top:8px"><summary style="font-weight:600;color:var(--ac);min-height:36px">Lug‘at (${l.vocab.length} so‘z)</summary>${l.vocab.map(v=>`<div style="padding:8px 0;border-top:1px solid var(--bd)"><div class="row"><span><b>${esc(v.de)}</b> <button class="sb" onclick="say('${enc(v.de)}')">🔊</button></span><small>${esc(v.uz)}</small></div>${v.ex?`<small>${esc(v.ex)}</small>`:""}</div>`).join("")}</details>`}
 let vbusy=false;
 window.vocL=async id=>{const l=lessons.find(x=>x.id==id);if(!l||vbusy)return;const key=L.getItem("gkey");if(!key)return err("Avval Sozlamalar bo‘limida Gemini kalitini kiriting");vbusy=true;err("Lug‘at tuzilmoqda…");
 try{const q=`Quyidagi nemis tili dars matnidan 10–25 ta eng muhim nemischa so‘z yoki iborani ajrat. Faqat matnda uchraydigan yoki mavzuga bevosita tegishli so‘zlarni ol, to‘qima. Ot bo‘lsa artikli bilan yoz (masalan: der Tisch). FAQAT JSON massiv qaytar: [{"de":"nemischa","uz":"o‘zbekcha tarjimasi","ex":"qisqa nemischa misol gap"}]\n\nDars: ${l.title}\n${l.text.slice(0,12000)}`;
-const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+GM+":generateContent?key="+encodeURIComponent(key),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{role:"user",parts:[{text:q}]}],generationConfig:{responseMimeType:"application/json"}})});
-const j=await r.json();if(!r.ok)throw Error(r.status==429?"Limit tugadi: "+(j.error?.message||""):(j.error?.message||r.status));
+const {r,j}=await gcall(key,{contents:[{role:"user",parts:[{text:q}]}],generationConfig:{responseMimeType:"application/json"}});if(!r.ok)throw Error(r.status==429?"Limit tugadi: "+(j.error?.message||""):(j.error?.message||r.status));
 const raw=j.candidates?.[0]?.content?.parts?.map(x=>x.text).join("")||"";let a;try{a=JSON.parse(raw.replace(/```json|```/g,"").trim())}catch(e){throw Error("Javobni o‘qib bo‘lmadi")}
 a=(Array.isArray(a)?a:[]).filter(v=>v&&v.de&&v.uz).slice(0,40);if(!a.length)throw Error("Lug‘at topilmadi");
 l.vocab=a;put("lessons",lessons);$("#err").style.display="none";drawLessons()}
@@ -199,8 +211,7 @@ Agar o‘quvchi ovoz yuborgan bo‘lsa, talaffuzini diqqat bilan tingla (ü, ö,
 async function send(text,audio){if(busy)return;const key=L.getItem("gkey");if(!key)return err("Avval Sozlamalar bo‘limida Gemini kalitini kiriting");busy=true;
 const me=add(text?esc(text):"🎤 …","me");const parts=[];if(audio)parts.push({inline_data:{mime_type:audio.mime,data:audio.data}});parts.push({text:text||"(o‘quvchining ovozli javobi)"});
 const contents=[...hist.slice(-12),{role:"user",parts}];
-try{const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+GM+":generateContent?key="+encodeURIComponent(key),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({systemInstruction:{parts:[{text:(()=>{const q=sys();explain=false;return q})()}]},contents,generationConfig:{responseMimeType:"application/json"}})});
-const j=await r.json();if(!r.ok){const m=j.error?.message||r.status;throw Error(r.status==429?"Limit tugadi: "+m:(r.status==400||r.status==403)?"Kalit noto‘g‘ri yoki ruxsat yo‘q: "+m:m)}
+try{const {r,j}=await gcall(key,{systemInstruction:{parts:[{text:(()=>{const q=sys();explain=false;return q})()}]},contents,generationConfig:{responseMimeType:"application/json"}});if(!r.ok){const m=j.error?.message||r.status;throw Error(r.status==429?"Limit tugadi: "+m:(r.status==400||r.status==403)?"Kalit noto‘g‘ri yoki ruxsat yo‘q: "+m:m)}
 const raw=j.candidates?.[0]?.content?.parts?.map(p=>p.text).join("")||"";let d;try{d=JSON.parse(raw.replace(/```json|```/g,"").trim())}catch(e){throw Error("Javobni o‘qib bo‘lmadi")}
 if(audio&&d.user_text)me.textContent="🎤 "+d.user_text;
 hist.push({role:"user",parts:[{text:text||d.user_text||"(ovoz)"}]},{role:"model",parts:[{text:JSON.stringify({de:d.de,uz:d.uz})}]});hist=hist.slice(-12);put("hist",hist);touchStreak();
