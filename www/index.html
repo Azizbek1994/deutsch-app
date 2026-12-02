@@ -138,7 +138,8 @@ if(busy&&n==0){await wait(2000);continue}
 const f=await altModel(key,tried);if(f){m=f;tried.push(f)}else if(busy)await wait(3000);else break}
 if(sawBusy)return{r:{ok:false,status:503},j:{error:{message:"Model hozir band (Google serveri). Birozdan keyin qayta urining."}}};
 const em=(first.j.error&&first.j.error.message||"");
-return{r:first.r,j:{error:{message:/limit: 0/i.test(em)?"Bu model sizning bepul rejimingizda mavjud emas.":"Bepul limit tugadi. Birozdan yoki ertaga qayta urining."}}}}
+if(first.r.status!=429)return first;
+return{r:first.r,j:{error:{message:(/limit: 0/i.test(em)?"Bu model sizning bepul rejimingizda mavjud emas.":"Bepul limit tugadi. Birozdan yoki ertaga qayta urining.")+" ["+em.slice(0,140)+"]"}}}}
 /* Lug'at */
 function vocHtml(l){if(!l.vocab||!l.vocab.length)return"";return`<details style="margin-top:8px"><summary style="font-weight:600;color:var(--ac);min-height:36px">Lug‘at (${l.vocab.length} so‘z)</summary>${l.vocab.map(v=>`<div style="padding:8px 0;border-top:1px solid var(--bd)"><div class="row"><span><b>${esc(v.de)}</b> <button class="sb" onclick="say('${enc(v.de)}')">🔊</button></span><small>${esc(v.uz)}</small></div>${v.ex?`<small>${esc(v.ex)}</small>`:""}</div>`).join("")}</details>`}
 let vbusy=false;
@@ -234,7 +235,7 @@ $("#ti").onkeydown=e=>{if(e.key=="Enter")$("#se").click()};
 $("#mic").onclick=async()=>{const b=$("#mic");if(hf){hfStop();return}if(rec){rec.stop();return}
 try{const st=await navigator.mediaDevices.getUserMedia({audio:true});const m=["audio/webm;codecs=opus","audio/mp4","audio/webm"].find(x=>window.MediaRecorder&&MediaRecorder.isTypeSupported(x))||"";rec=new MediaRecorder(st,m?{mimeType:m}:{});chunks=[];
 rec.ondataavailable=e=>chunks.push(e.data);
-rec.onstop=()=>{st.getTracks().forEach(t=>t.stop());const mime=(rec.mimeType||m||"audio/webm").split(";")[0];rec=null;b.classList.remove("rec");b.innerHTML=MIC;const fr=new FileReader();fr.onload=()=>send("",{mime,data:fr.result.split(",")[1]});fr.readAsDataURL(new Blob(chunks,{type:mime}))};
+rec.onstop=()=>{st.getTracks().forEach(t=>t.stop());const mime=(rec.mimeType||m||"audio/webm").split(";")[0];rec=null;b.classList.remove("rec");b.innerHTML=MIC;const fr=new FileReader();fr.onload=()=>send("",{mime,data:fr.result.split(",")[1]});const bl=new Blob(chunks,{type:mime});if(!bl.size)return err("Ovoz yozilmadi. Qayta urinib ko‘ring.");fr.readAsDataURL(bl)};
 rec.start();b.classList.add("rec");b.innerHTML=STOP}catch(e){rec=null;err("Mikrofonga ruxsat yo‘q: "+e.message)}};
 let pdfDoc=null;
 function loadPdfJs(){return new Promise((ok,no)=>{if(window.pdfjsLib)return ok();const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";s.onload=()=>{pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";ok()};s.onerror=()=>no(Error("PDF kutubxonasi yuklanmadi (internet?)"));document.head.appendChild(s)})}
@@ -251,7 +252,7 @@ let hf=null;
 function hfStop(){if(!hf)return;clearInterval(hf.iv);try{if(hf.mr&&hf.mr.state=="recording"){hf.mr._drop=1;hf.mr.stop()}}catch(e){}hf.st.getTracks().forEach(t=>t.stop());try{hf.ctx.close()}catch(e){}hf=null;$("#hf").style.color="";$("#ti").placeholder="Nemischa yoki o‘zbekcha yozing…"}
 async function hfStart(){if(rec)return err("Avval yozishni to‘xtating");try{
 const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
-const ctx=new(window.AudioContext||window.webkitAudioContext)(),an=ctx.createAnalyser();an.fftSize=1024;ctx.createMediaStreamSource(st).connect(an);
+const ctx=new(window.AudioContext||window.webkitAudioContext)(),an=ctx.createAnalyser();an.fftSize=1024;if(ctx.state=="suspended")await ctx.resume();ctx.createMediaStreamSource(st).connect(an);
 const buf=new Float32Array(an.fftSize),mime=["audio/webm;codecs=opus","audio/mp4","audio/webm"].find(x=>window.MediaRecorder&&MediaRecorder.isTypeSupported(x))||"";
 hf={st,ctx,mr:null,floor:.01,hold:0};$("#hf").style.color="var(--er)";
 hf.iv=setInterval(()=>{if(!hf)return;an.getFloatTimeDomainData(buf);let sum=0;for(const v of buf)sum+=v*v;const rms=Math.sqrt(sum/buf.length),now=Date.now();
@@ -260,7 +261,7 @@ if(now<hf.hold){if(hf.mr&&hf.mr.state=="recording"){hf.mr._drop=1;hf.mr.stop()}$
 const thr=Math.max(.02,hf.floor*3);$("#ti").placeholder="🎧 Tinglayapman… gapiring";
 if(!hf.mr||hf.mr.state!="recording"){
  if(rms>thr){const mr=new MediaRecorder(st,mime?{mimeType:mime}:{}),ch=[];mr.ondataavailable=e=>ch.push(e.data);
-  mr.onstop=()=>{if(mr._drop||mr._v-mr._t0<600)return;const mt=(mr.mimeType||mime||"audio/webm").split(";")[0],fr=new FileReader();fr.onload=()=>send("",{mime:mt,data:fr.result.split(",")[1]});fr.readAsDataURL(new Blob(ch,{type:mt}))};
+  mr.onstop=()=>{if(mr._drop||mr._v-mr._t0<600)return;const mt=(mr.mimeType||mime||"audio/webm").split(";")[0],fr=new FileReader();fr.onload=()=>send("",{mime:mt,data:fr.result.split(",")[1]});const bl=new Blob(ch,{type:mt});if(!bl.size)return;fr.readAsDataURL(bl)};
   mr._t0=mr._v=now;mr.start();hf.mr=mr}
  else hf.floor=hf.floor*.95+rms*.05}
 else{const mr=hf.mr;if(rms>thr)mr._v=now;if(now-mr._v>1400||now-mr._t0>30000){hf.hold=now+1500;mr.stop()}}
